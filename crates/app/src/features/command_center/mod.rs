@@ -22,7 +22,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gentle_core::command_center::{
-    ForYou, OWN_WORDS, Said as What, SessionEntry, SessionState, Site, Traffic, one_line, own_words,
+    Drawer, ForYou, OWN_WORDS, Said as What, SessionEntry, SessionState, Site, Traffic, one_line,
+    own_words,
 };
 use gentle_core::notices::Seen;
 use gentle_core::remote_machines::THIS_MACHINE;
@@ -128,6 +129,7 @@ pub struct CommandCenter {
     /// The messages each waiting for a machine to start its session.
     starting: Vec<Starting>,
     for_you: ForYou<SessionKey>,
+    drawer: Drawer,
     /// The session being read, which is also the one talked to; none is a
     /// new session, with the list in the panel.
     chosen: Option<Chosen>,
@@ -507,6 +509,7 @@ impl CommandCenter {
             new_in: None,
             starting: Vec::new(),
             for_you: ForYou::default(),
+            drawer: Drawer::default(),
             chosen: None,
             message,
             attached: Attached::default(),
@@ -607,7 +610,7 @@ impl CommandCenter {
         for talk in closed {
             self.for_you.forget(&talk.key);
         }
-        self.for_you.update(&self.sessions);
+        self.drawer.follow(self.for_you.update(&self.sessions));
         self.follow_tab(cx);
         for talk in self.talks() {
             self.name(&talk, cx);
@@ -984,7 +987,9 @@ impl CommandCenter {
     /// shown, else to the message.
     pub fn take_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.had_keyboard.clone() {
-            Some(had) if had == self.panel_focus && !self.bare() => had.focus(window, cx),
+            Some(had) if had == self.panel_focus && !self.bare() && self.panel_visible() => {
+                had.focus(window, cx)
+            }
             Some(had) if self.in_map(&had, cx) && !self.sessions.is_empty() => {
                 had.focus(window, cx)
             }
@@ -1014,12 +1019,16 @@ impl CommandCenter {
         self.sessions.is_empty() && self.chosen.is_none()
     }
 
+    fn panel_visible(&self) -> bool {
+        self.beside != Some(true) || self.drawer.open(&self.for_you, self.chosen.is_some())
+    }
+
     /// The session whose panel is being read, unless its tab went on to
     /// another conversation, it is the panel of a subagent, or it is out of
     /// sight.
     pub fn reading(&self, window: &Window, cx: &App) -> Option<SessionKey> {
         let to = self.recipient().filter(|to| to.subagent.is_none())?;
-        if !self.panel_in_sight(window) {
+        if !self.panel_visible() || !self.panel_in_sight(window) {
             return None;
         }
         let talk = to.talk;
@@ -1396,6 +1405,11 @@ impl CommandCenter {
     /// again leaves nobody chosen.
     fn choose_or_leave(&mut self, to: Recipient, window: &mut Window, cx: &mut Context<Self>) {
         let again = self.recipient().is_some_and(|now| now.id() == to.id());
+        if again && !self.panel_visible() {
+            self.drawer = Drawer::Auto;
+            cx.notify();
+            return;
+        }
         if again {
             // The map is where the user is.
             self.back = None;
@@ -1407,7 +1421,7 @@ impl CommandCenter {
         self.set_chosen(to, cx);
         // With the pointer, to write to it. With the keys, where they are.
         let keys = window.last_input_was_keyboard();
-        if self.chosen.is_some() && !keys {
+        if !self.panel_visible() || (self.chosen.is_some() && !keys) {
             self.focus_message(window, cx);
         } else if !self.message_focused(window, cx) && !self.map.focus.is_focused(window) {
             self.panel_focus.focus(window, cx);
@@ -1420,6 +1434,9 @@ impl CommandCenter {
             self.name(&to.talk, cx);
         }
         let was = self.recipient();
+        if to.is_some() || was.is_some() {
+            self.drawer = Drawer::Auto;
+        }
         // Back from one of its subagents, its list is as it was.
         let same = to.as_ref().map(|to| &to.talk) == was.as_ref().map(|was| &was.talk);
         if !same {
@@ -1542,6 +1559,10 @@ impl CommandCenter {
             } else if self.chosen.is_some() || self.new_in.is_some() {
                 cx.stop_propagation();
                 self.choose(None, window, cx);
+            } else if self.beside == Some(true) && self.panel_visible() {
+                cx.stop_propagation();
+                self.drawer = Drawer::Hidden;
+                cx.notify();
             }
             return;
         }
@@ -1559,6 +1580,7 @@ impl CommandCenter {
             if self.chosen.is_some() {
                 if at < self.numbered(cx) {
                     cx.stop_propagation();
+                    self.drawer = Drawer::Auto;
                     self.option_focus[at].focus(window, cx);
                     cx.notify();
                     return;
