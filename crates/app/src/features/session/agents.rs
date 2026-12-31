@@ -567,8 +567,9 @@ impl SessionView {
         }
     }
 
-    pub(super) fn can_cancel_jobs(&self) -> bool {
-        self.desktop.cancel_job_supported() && self.desktop.pending_jobs().is_empty()
+    pub(super) fn can_cancel_job(&self, id: &str) -> bool {
+        self.desktop.cancel_job_supported()
+            && !self.desktop.pending_jobs().iter().any(|job| job.id == id)
     }
 
     /// Every background job, newest first.
@@ -1416,11 +1417,11 @@ impl SessionView {
             },
             AgentsTab::Jobs if jobs.is_empty() => empty_state(IconName::Activity, no_jobs_text),
             AgentsTab::Jobs => {
-                let cancel = self.can_cancel_jobs();
                 let view = cx.entity().downgrade();
                 v_flex()
                     .gap_0p5()
                     .children(jobs.iter().map(|job| {
+                        let cancel = self.can_cancel_job(job.id());
                         let tail = self.job_tail(job.id());
                         div()
                             .px_3()

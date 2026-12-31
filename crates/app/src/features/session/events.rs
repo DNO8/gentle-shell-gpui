@@ -97,11 +97,11 @@ impl SessionView {
                 self.transcript.interrupt();
                 self.extension.dialogs.clear();
                 self.extension.asked_before.clear();
-                // Nothing the dead backend said or numbered applies any more.
+                // Drop provisional launches still running, but keep finished history.
                 let pending = self.desktop.pending_jobs();
                 self.activity
                     .jobs
-                    .retain(|job| !pending.iter().any(|p| p.id == job.id));
+                    .retain(|job| !job.is_running() || !pending.iter().any(|p| p.id == job.id));
                 self.desktop.reset();
                 self.permission.reset(self.desktop.session());
                 self.set_model_default(None, cx);
